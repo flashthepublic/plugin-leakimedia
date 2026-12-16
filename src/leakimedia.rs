@@ -604,8 +604,11 @@ pub fn add_guest_copies(member: &mut ThreadPage, guest: &ThreadPage) {
     }
 }
 
-/// One group per post holding media, newest first. Each item's `origin_url` is the
-/// post's link: a person followed remembers it as seen.
+/// One group per media, newest post first, a post's media in order: on a forum a
+/// post is not one item, each photo or video it holds is (a result, a card, a media
+/// of the library). Each one's `origin_url` is its post's link with the media's own
+/// fragment (`media_origin_url`): a person followed remembers each media as seen, and
+/// the library records the post (a link's fragment is dropped when parsed).
 ///
 /// - An image of another host downloads directly, through the server, with the forum
 ///   as referer, and is its own `thumbnail`.
@@ -624,12 +627,10 @@ pub fn add_guest_copies(member: &mut ThreadPage, guest: &ThreadPage) {
 pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
     page.posts
         .iter()
-        .filter_map(|post| {
-            let origin_url = post_url(&post.id);
+        .flat_map(|post| {
             let base = RsRequest {
                 referer: Some(site_url()),
                 title: page.title.clone(),
-                origin_url: Some(origin_url),
                 created: post.created,
                 ..Default::default()
             };
@@ -644,65 +645,80 @@ pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
             let requests: Vec<RsRequest> = post
                 .media
                 .iter()
-                .filter_map(|media| match media {
-                    Media::Image { url } => Some(image(url)),
-                    Media::Attachment {
-                        url,
-                        filename,
-                        display,
-                    } if member => Some(RsRequest {
-                        url: url.clone(),
-                        status: RsRequestStatus::Unprocessed,
-                        permanent: true,
-                        filename: filename.clone(),
-                        kind: filename.as_deref().and_then(file_kind),
-                        thumbnail: display.as_deref().map(site_image),
-                        ..base.clone()
-                    }),
-                    Media::Attachment { display, .. } => display.as_deref().map(image),
-                    Media::File { url } => {
-                        let filename = file_name(url);
-                        Some(RsRequest {
-                            url: url.clone(),
-                            status: RsRequestStatus::FinalPublic,
-                            permanent: true,
-                            kind: filename
-                                .as_deref()
-                                .and_then(file_kind)
-                                .or(Some(RsFileType::Video)),
+                .filter_map(|media| {
+                    let request = match media {
+                        Media::Image { url } => Some(image(url)),
+                        Media::Attachment {
+                            url,
                             filename,
-                            referer: None,
+                            display,
+                        } if member => Some(RsRequest {
+                            url: url.clone(),
+                            status: RsRequestStatus::Unprocessed,
+                            permanent: true,
+                            filename: filename.clone(),
+                            kind: filename.as_deref().and_then(file_kind),
+                            thumbnail: display.as_deref().map(site_image),
                             ..base.clone()
-                        })
-                    }
-                    Media::Video { url } => Some(RsRequest {
-                        url: url.clone(),
-                        status: RsRequestStatus::Unprocessed,
-                        kind: Some(RsFileType::Video),
-                        thumbnail: embed_poster(url).map(|url| Box::new(RsRequest::from_url(url))),
-                        ..base.clone()
-                    }),
-                    Media::Link {
-                        url,
-                        title,
-                        thumbnail,
-                    } => Some(RsRequest {
-                        url: url.clone(),
-                        status: RsRequestStatus::Unprocessed,
-                        title: title.clone().or_else(|| page.title.clone()),
-                        thumbnail: thumbnail.as_deref().map(site_image),
-                        ..base.clone()
-                    }),
+                        }),
+                        Media::Attachment { display, .. } => display.as_deref().map(image),
+                        Media::File { url } => {
+                            let filename = file_name(url);
+                            Some(RsRequest {
+                                url: url.clone(),
+                                status: RsRequestStatus::FinalPublic,
+                                permanent: true,
+                                kind: filename
+                                    .as_deref()
+                                    .and_then(file_kind)
+                                    .or(Some(RsFileType::Video)),
+                                filename,
+                                referer: None,
+                                ..base.clone()
+                            })
+                        }
+                        Media::Video { url } => Some(RsRequest {
+                            url: url.clone(),
+                            status: RsRequestStatus::Unprocessed,
+                            kind: Some(RsFileType::Video),
+                            thumbnail: embed_poster(url)
+                                .map(|url| Box::new(RsRequest::from_url(url))),
+                            ..base.clone()
+                        }),
+                        Media::Link {
+                            url,
+                            title,
+                            thumbnail,
+                        } => Some(RsRequest {
+                            url: url.clone(),
+                            status: RsRequestStatus::Unprocessed,
+                            title: title.clone().or_else(|| page.title.clone()),
+                            thumbnail: thumbnail.as_deref().map(site_image),
+                            ..base.clone()
+                        }),
+                    }?;
+                    Some(RsRequest {
+                        origin_url: Some(media_origin_url(&post.id, media.url())),
+                        ..request
+                    })
                 })
                 .collect();
-            (!requests.is_empty()).then(|| RsGroupDownload {
+            requests.into_iter().map(|request| RsGroupDownload {
                 group: false,
-                group_thumbnail: requests
-                    .iter()
-                    .find_map(|r| r.thumbnail.as_deref().cloned()),
-                requests,
+                group_thumbnail: request.thumbnail.as_deref().cloned(),
+                requests: vec![request],
                 ..Default::default()
             })
         })
         .collect()
+}
+
+/// A media's `origin_url`: its post's link, with a fragment that stays the same for the
+/// media (a hash of its link in the post, the same for a guest and a member).
+pub fn media_origin_url(post: &str, media_url: &str) -> String {
+    // FNV-1a, 64 bits: stable across builds and versions, unlike `DefaultHasher`.
+    let hash = media_url.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ byte as u64).wrapping_mul(0x100000001b3)
+    });
+    format!("{}#media-{hash:016x}", post_url(post))
 }
