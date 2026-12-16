@@ -584,7 +584,7 @@ pub fn add_guest_copies(member: &mut ThreadPage, guest: &ThreadPage) {
 /// - An attached video a member's page plays is its public file (`File`), read
 ///   directly: `finalPublic`, permanent. A guest's page only links it.
 /// - Embedded videos and links are left to the request plugin of their host
-///   (`NeedParsing`), a video marked as one, with its poster when its host is known
+///   (`Unprocessed`), a video marked as one, with its poster when its host is known
 ///   (`embed_poster`).
 pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
     page.posts
@@ -642,7 +642,7 @@ pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
                     }
                     Media::Video { url } => Some(RsRequest {
                         url: url.clone(),
-                        status: RsRequestStatus::NeedParsing,
+                        status: RsRequestStatus::Unprocessed,
                         kind: Some(RsFileType::Video),
                         thumbnail: embed_poster(url).map(|url| Box::new(RsRequest::from_url(url))),
                         ..base.clone()
@@ -653,7 +653,7 @@ pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
                         thumbnail,
                     } => Some(RsRequest {
                         url: url.clone(),
-                        status: RsRequestStatus::NeedParsing,
+                        status: RsRequestStatus::Unprocessed,
                         title: title.clone().or_else(|| page.title.clone()),
                         thumbnail: thumbnail
                             .as_deref()

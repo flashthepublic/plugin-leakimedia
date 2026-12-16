@@ -36,7 +36,9 @@ Threads are public: the lookup works without a credential.
   - with the login cookie, every attached file is its original: the attachment's link
     (`unprocessed`, permanent), with the forum's copy as `thumbnail` when it has one.
     The plugin's `process` reads it, adding the cookie (`finalPrivate`, not permanent):
-    the cookie is never stored in a request. A member's page shows attached images by
+    the cookie is never stored in a request. Without the cookie, `process` answers that
+    only a member's own browser can get it (`requireUser`, `browser`, with the
+    attachment's link). A member's page shows attached images by
     their link, with no forum copy: the lookup also reads the page as a guest (one more
     request) and takes the copies there as thumbnails.
   - an attached video a member's page plays (a `video` element) is its public file on
@@ -44,8 +46,9 @@ Threads are public: the lookup works without a credential.
     (`finalPublic`, permanent). Its attachment link isn't used: the forum redirects it
     to a broken address.
 - Images of other hosts download directly, through the server (`finalPrivate`).
-- Links and embeds (video and file hosts) are `needParsing`: the request plugin of their
-  host resolves them; without one, the server tries yt-dlp, then reports them unsupported.
+- Links and embeds (video and file hosts) are `unprocessed`: the request plugin of their
+  host resolves them; without one, the server's fallback reads them (a page goes to
+  yt-dlp).
   An embed (an `iframe`) is marked a video (`kind`); a YouTube embed's poster is its
   `thumbnail`.
 - Quotes of other posts, the person's profile fields and signatures are left out.

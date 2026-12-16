@@ -476,7 +476,7 @@ fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
         Some(RsRequest::from_url("https://filehost.example/t/thumb1"))
     );
     let file = &links.requests[0];
-    assert_eq!(file.status, RsRequestStatus::NeedParsing);
+    assert_eq!(file.status, RsRequestStatus::Unprocessed);
     assert_eq!(file.title.as_deref(), Some("sample video.mp4"));
     assert_eq!(
         file.origin_url.as_deref(),
@@ -488,7 +488,7 @@ fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
         Some("Instagram - Sample_name")
     );
     let embed = &links.requests[2];
-    assert_eq!(embed.status, RsRequestStatus::NeedParsing);
+    assert_eq!(embed.status, RsRequestStatus::Unprocessed);
     assert_eq!(embed.kind, Some(RsFileType::Video));
     assert_eq!(
         embed.thumbnail,

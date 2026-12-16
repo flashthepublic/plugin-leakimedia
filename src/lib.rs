@@ -1,7 +1,7 @@
 use extism_pdk::{http, log, plugin_fn, FnResult, HttpRequest, Json, LogLevel, WithReturnCode};
 use rs_plugin_common_interfaces::{
     lookup::{RsLookupQuery, RsLookupSourceResult, RsLookupWrapper},
-    request::{RsRequest, RsRequestPluginRequest},
+    request::{RsRequest, RsRequestPluginRequest, RsRequestStatus, RsRequireUser, RsUserAction},
     CredentialType, PluginCredential, PluginInformation, PluginType, RsLink,
 };
 use serde::Serialize;
@@ -75,26 +75,32 @@ fn cookie_of(credential: Option<PluginCredential>) -> Option<String> {
         .and_then(|p| cookie_header(&p))
 }
 
-/// An attachment's link becomes its original, read with the login cookie; any other
+/// An attachment's link becomes its original, read with the login cookie. Without the
+/// cookie, only a member's own browser can get it (`RequireUser`, `Browser`). Any other
 /// link is not ours (404).
 #[plugin_fn]
 pub fn process(Json(input): Json<RsRequestPluginRequest>) -> FnResult<Json<RsRequest>> {
-    if attachment_url(&input.request.url).is_none() {
+    let Some(url) = attachment_url(&input.request.url) else {
         return Err(error("Not supported", 404));
-    }
+    };
     let Some(cookie) = cookie_of(input.credential) else {
-        return Err(error(
-            "Leakimedia shows attached files only to members: set the Leakimedia login cookie as the plugin's credential",
-            401,
-        ));
+        return Ok(Json(RsRequest {
+            status: RsRequestStatus::RequireUser,
+            require_user: Some(RsRequireUser {
+                action: RsUserAction::Browser,
+                url,
+            }),
+            ..input.request
+        }));
     };
     attachment_request(&input.request, &cookie)
         .map(Json)
         .ok_or_else(|| error("Not supported", 404))
 }
 
-/// An attachment's link, kept as it is: the server reads it again (`process`) when it
-/// downloads it. Any other link is not ours (404).
+/// An attachment's link, on the current domain, as a link to keep: one pasted by a user
+/// isn't marked permanent (the lookup's are). A virtual library stores it, and `process`
+/// reads it with the cookie each time. Any other link is not ours (404).
 #[plugin_fn]
 pub fn request_permanent(Json(input): Json<RsRequestPluginRequest>) -> FnResult<Json<RsRequest>> {
     let url = attachment_url(&input.request.url).ok_or_else(|| error("Not supported", 404))?;
@@ -177,6 +183,10 @@ fn not_applicable() -> Json<PaginatedLookupSourceResult> {
 /// The first page of results is the thread's last page; the next ones go back a page at
 /// a time. Threads are public: the login cookie, when set, gives the original attached
 /// files.
+/// How many pages without media a lookup reads back past, at most, before answering
+/// that it found nothing (the next page key still goes further back).
+const EMPTY_PAGES_SKIPPED: u32 = 3;
+
 #[plugin_fn]
 pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLookupSourceResult>> {
     let RsLookupQuery::Person(person) = lookup.query else {
@@ -209,15 +219,26 @@ pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLoo
         ));
     }
 
-    let mut thread_page = parse_thread_page(&html);
-    if member {
-        // A member's page has no forum copy of the images it shows: a guest's has, for
-        // their thumbnails. Without it, they just have none.
-        if let Ok(guest) = get(&thread_url(&thread, page), None) {
-            add_guest_copies(&mut thread_page, &parse_thread_page(&guest));
+    let read = |page: u32, html: &str| {
+        let mut thread_page = parse_thread_page(html);
+        if member {
+            // A member's page has no forum copy of the images it shows: a guest's has,
+            // for their thumbnails. Without it, they just have none.
+            if let Ok(guest) = get(&thread_url(&thread, page), None) {
+                add_guest_copies(&mut thread_page, &parse_thread_page(&guest));
+            }
         }
+        post_groups(&thread_page, member)
+    };
+    let (mut page, mut groups) = (page, read(page, &html));
+    // A page of chat only (replies, quotes) isn't the end: the previous pages are read,
+    // a few at most, until one holds media.
+    let mut skipped = 0;
+    while groups.is_empty() && page > 1 && skipped < EMPTY_PAGES_SKIPPED {
+        page -= 1;
+        skipped += 1;
+        groups = read(page, &get(&thread_url(&thread, page), cookie)?);
     }
-    let groups = post_groups(&thread_page, member);
     Ok(Json(PaginatedLookupSourceResult {
         result: if groups.is_empty() {
             RsLookupSourceResult::NotFound
