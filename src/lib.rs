@@ -183,6 +183,10 @@ fn not_applicable() -> Json<PaginatedLookupSourceResult> {
 /// The first page of results is the thread's last page; the next ones go back a page at
 /// a time. Threads are public: the login cookie, when set, gives the original attached
 /// files.
+/// How many pages without media a lookup reads back past, at most, before answering
+/// that it found nothing (the next page key still goes further back).
+const EMPTY_PAGES_SKIPPED: u32 = 3;
+
 #[plugin_fn]
 pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLookupSourceResult>> {
     let RsLookupQuery::Person(person) = lookup.query else {
@@ -215,15 +219,26 @@ pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLoo
         ));
     }
 
-    let mut thread_page = parse_thread_page(&html);
-    if member {
-        // A member's page has no forum copy of the images it shows: a guest's has, for
-        // their thumbnails. Without it, they just have none.
-        if let Ok(guest) = get(&thread_url(&thread, page), None) {
-            add_guest_copies(&mut thread_page, &parse_thread_page(&guest));
+    let read = |page: u32, html: &str| {
+        let mut thread_page = parse_thread_page(html);
+        if member {
+            // A member's page has no forum copy of the images it shows: a guest's has,
+            // for their thumbnails. Without it, they just have none.
+            if let Ok(guest) = get(&thread_url(&thread, page), None) {
+                add_guest_copies(&mut thread_page, &parse_thread_page(&guest));
+            }
         }
+        post_groups(&thread_page, member)
+    };
+    let (mut page, mut groups) = (page, read(page, &html));
+    // A page of chat only (replies, quotes) isn't the end: the previous pages are read,
+    // a few at most, until one holds media.
+    let mut skipped = 0;
+    while groups.is_empty() && page > 1 && skipped < EMPTY_PAGES_SKIPPED {
+        page -= 1;
+        skipped += 1;
+        groups = read(page, &get(&thread_url(&thread, page), cookie)?);
     }
-    let groups = post_groups(&thread_page, member);
     Ok(Json(PaginatedLookupSourceResult {
         result: if groups.is_empty() {
             RsLookupSourceResult::NotFound
