@@ -4,11 +4,13 @@ mod leakimedia;
 
 use leakimedia::{
     add_guest_copies, attachment_filename, attachment_request, attachment_url, cookie_header,
-    embed_poster, expand_link, file_kind, file_name, last_page, logged_in, next_page_key,
-    parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url,
-    Media,
+    embed_poster, expand_link, file_kind, file_name, last_page, logged_in, media_origin_url,
+    next_page_key, parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials,
+    thread_url, Media,
 };
-use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus};
+use rs_plugin_common_interfaces::{
+    request::RsGroupDownload, RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus,
+};
 
 // region: links
 
@@ -240,6 +242,36 @@ fn a_youtube_embed_has_its_poster() {
 
 // region: thread pages
 
+/// The post of a media's `origin_url`: the link before its media's fragment.
+fn post_of(request: &RsRequest) -> Option<&str> {
+    let origin = request.origin_url.as_deref()?;
+    let (post, fragment) = origin.split_once('#')?;
+    assert!(fragment.starts_with("media-"), "{origin}");
+    Some(post)
+}
+
+/// The groups, one per media, gathered back by post in order: each group holds one
+/// media, its own thumbnail as the group's.
+fn by_post(groups: Vec<RsGroupDownload>) -> Vec<RsGroupDownload> {
+    let mut posts: Vec<RsGroupDownload> = vec![];
+    for group in groups {
+        assert!(!group.group);
+        let [request] = group.requests.as_slice() else {
+            panic!("one media per group: {:?}", group.requests);
+        };
+        assert_eq!(group.group_thumbnail.as_ref(), request.thumbnail.as_deref());
+        let post = post_of(request).map(str::to_string);
+        match posts.last_mut() {
+            Some(last) if post_of(&last.requests[0]).map(str::to_string) == post => {
+                last.group_thumbnail = last.group_thumbnail.take().or(group.group_thumbnail);
+                last.requests.push(request.clone());
+            }
+            _ => posts.push(group),
+        }
+    }
+    posts
+}
+
 /// A post as Leakimedia renders it (XenForo 2.3), around `body` and the attachment list.
 fn post(id: u64, time: i64, body: &str, attachments: &str) -> String {
     format!(
@@ -439,7 +471,7 @@ fn posts_are_read_newest_first_without_quotes() {
 
 #[test]
 fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
-    let groups = post_groups(&parse_thread_page(&sample_page(false)), false);
+    let groups = by_post(post_groups(&parse_thread_page(&sample_page(false)), false));
     assert_eq!(groups.len(), 3);
 
     // The listed screenshot only: the video needs a member.
@@ -455,10 +487,7 @@ fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
     assert_eq!(copy.referer.as_deref(), Some("https://leakimedia.com/"));
     assert_eq!(copy.kind, Some(RsFileType::Photo));
     assert_eq!(copy.title.as_deref(), Some("Instagram - Sample_name"));
-    assert_eq!(
-        copy.origin_url.as_deref(),
-        Some("https://leakimedia.com/posts/103/")
-    );
+    assert_eq!(post_of(copy), Some("https://leakimedia.com/posts/103/"));
     assert_eq!(copy.created, Some(1_797_001_138_000));
     let thumbnail = copy.thumbnail.as_deref().unwrap();
     assert_eq!(thumbnail.url, copy.url);
@@ -478,10 +507,7 @@ fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
     let file = &links.requests[0];
     assert_eq!(file.status, RsRequestStatus::Unprocessed);
     assert_eq!(file.title.as_deref(), Some("sample video.mp4"));
-    assert_eq!(
-        file.origin_url.as_deref(),
-        Some("https://leakimedia.com/posts/102/")
-    );
+    assert_eq!(post_of(file), Some("https://leakimedia.com/posts/102/"));
     // A link without a preview is named after the thread.
     assert_eq!(
         links.requests[1].title.as_deref(),
@@ -515,7 +541,7 @@ fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
 
 #[test]
 fn a_member_gets_the_original_attachments() {
-    let groups = post_groups(&parse_thread_page(&sample_page(true)), true);
+    let groups = by_post(post_groups(&parse_thread_page(&sample_page(true)), true));
     assert_eq!(groups.len(), 3);
 
     let listed = &groups[0];
@@ -552,10 +578,7 @@ fn a_member_gets_the_original_attachments() {
     assert_eq!(video.kind, Some(RsFileType::Video));
     assert_eq!(video.filename.as_deref(), Some("VID_20260202.mp4"));
     assert_eq!(video.thumbnail, None);
-    assert_eq!(
-        video.origin_url.as_deref(),
-        Some("https://leakimedia.com/posts/103/")
-    );
+    assert_eq!(post_of(video), Some("https://leakimedia.com/posts/103/"));
 
     let attached = &groups[2];
     let urls: Vec<&str> = attached.requests.iter().map(|r| r.url.as_str()).collect();
@@ -606,7 +629,7 @@ fn a_member_gets_the_videos_public_files_and_the_shown_images_originals() {
         ]
     );
 
-    let groups = post_groups(&thread, true);
+    let groups = by_post(post_groups(&thread, true));
     let [image, video] = groups[0].requests.as_slice() else {
         panic!("two requests: {:?}", groups[0].requests);
     };
@@ -623,10 +646,7 @@ fn a_member_gets_the_videos_public_files_and_the_shown_images_originals() {
     assert_eq!(video.kind, Some(RsFileType::Video));
     assert_eq!(video.filename.as_deref(), Some("1461937-334af80.mp4"));
     assert_eq!(video.referer, None);
-    assert_eq!(
-        video.origin_url.as_deref(),
-        Some("https://leakimedia.com/posts/200/")
-    );
+    assert_eq!(post_of(video), Some("https://leakimedia.com/posts/200/"));
 }
 
 #[test]
@@ -646,7 +666,7 @@ fn a_member_s_images_get_the_guest_page_s_copies_as_thumbnails() {
     ));
     add_guest_copies(&mut member, &guest);
 
-    let groups = post_groups(&member, true);
+    let groups = by_post(post_groups(&member, true));
     let image = &groups[0].requests[0];
     assert_eq!(image.status, RsRequestStatus::Unprocessed);
     let thumbnail = image.thumbnail.as_deref().expect("the guest's copy");
@@ -718,7 +738,7 @@ fn an_image_under_links_is_their_preview() {
     );
 
     // The post's picture is its first link's preview, and each link is named by its text.
-    let groups = post_groups(&thread, false);
+    let groups = by_post(post_groups(&thread, false));
     let first = &groups[0].requests[0];
     assert_eq!(first.title.as_deref(), Some("First video"));
     assert_eq!(
@@ -726,6 +746,67 @@ fn an_image_under_links_is_their_preview() {
         Some(&forum_image("https://img.example/first_xt.jpg"))
     );
     assert_eq!(groups[0].requests.len(), 4);
+}
+
+#[test]
+fn each_media_is_a_group_of_its_own_remembered_apart_as_its_post() {
+    let thread = parse_thread_page(&page(
+        false,
+        &[],
+        &[post(200, 1_797_000_000, PREVIEWED_LINKS_POST, "")],
+    ));
+    let groups = post_groups(&thread, false);
+    let urls: Vec<&str> = groups.iter().map(|g| g.requests[0].url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://videohost.example/v/first",
+            "https://mirror.example/d/first",
+            "https://videohost.example/v/second",
+            "https://images.example/photo.jpg",
+        ]
+    );
+    assert!(groups.iter().all(|g| g.requests.len() == 1 && !g.group));
+    // Its own picture: the second video's, not the post's first.
+    assert_eq!(
+        groups[2].group_thumbnail,
+        Some(forum_image("https://img.example/second_xt.jpg"))
+    );
+
+    // Each remembered apart, the same from one read to the next…
+    let origins: Vec<&str> = (groups.iter())
+        .map(|g| g.requests[0].origin_url.as_deref().unwrap())
+        .collect();
+    let mut distinct = origins.clone();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 4);
+    assert_eq!(
+        origins[0],
+        media_origin_url("200", "https://videohost.example/v/first")
+    );
+    assert_eq!(
+        media_origin_url("200", "https://videohost.example/v/first"),
+        "https://leakimedia.com/posts/200/#media-d1dd7472f0c80587"
+    );
+    // …and the library records the post.
+    assert_eq!(
+        parse_url(origins[3]),
+        parse_url("https://leakimedia.com/posts/200/")
+    );
+}
+
+#[test]
+fn an_attachment_is_remembered_the_same_by_a_guest_and_a_member() {
+    let guest = post_groups(&parse_thread_page(&sample_page(false)), false);
+    let member = post_groups(&parse_thread_page(&sample_page(true)), true);
+    let origin_of = |groups: &[RsGroupDownload], post: &str| -> Vec<String> {
+        (groups.iter())
+            .filter_map(|g| g.requests[0].origin_url.clone())
+            .filter(|o| o.contains(&format!("/posts/{post}/")))
+            .collect()
+    };
+    // The screenshot of post 103: its forum copy for a guest, its original for a member.
+    assert_eq!(origin_of(&guest, "103")[0], origin_of(&member, "103")[0]);
 }
 
 #[test]

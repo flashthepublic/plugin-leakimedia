@@ -21,10 +21,17 @@ version.
 
 ## Lookup
 
-For a person whose links hold a Leakimedia thread, the latest posts of that thread,
-newest first: one group per post holding media, each item's `originUrl` the post's link
-(`/posts/<id>/`, what a person followed remembers as seen). The first page of results is
-the thread's last page; the next ones go back a page at a time.
+For a person whose links hold a Leakimedia thread, the media of the latest posts of that
+thread, newest post first. On a forum a post is not one item: each photo, video or link
+it holds is, so each is a group of its own (a result, a card, a media of the library),
+its picture the group's thumbnail. Each one's `originUrl` is its post's link with a
+fragment of its own (`/posts/<id>/#media-<hash of its link>`): a person followed
+remembers each media as seen, the same for a guest and a member, and the library records
+the post (a link's fragment is dropped when parsed). The first page of results is the
+thread's last page; the next ones go back a page at a time.
+
+Before 0.6.0 a post was one group, remembered by its bare link: a person followed before
+sees the media of the posts on the first page again once.
 
 Threads are public: the lookup works without a credential.
 
