@@ -3,9 +3,10 @@
 mod leakimedia;
 
 use leakimedia::{
-    attachment_filename, attachment_request, attachment_url, cookie_header, embed_poster,
-    expand_link, file_kind, file_name, last_page, logged_in, next_page_key, parse_page_key,
-    parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url, Media,
+    add_guest_copies, attachment_filename, attachment_request, attachment_url, cookie_header,
+    embed_poster, expand_link, file_kind, file_name, last_page, logged_in, next_page_key,
+    parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url,
+    Media,
 };
 use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus};
 
@@ -626,6 +627,35 @@ fn a_member_gets_the_videos_public_files_and_the_shown_images_originals() {
         video.origin_url.as_deref(),
         Some("https://leakimedia.com/posts/200/")
     );
+}
+
+#[test]
+fn a_member_s_images_get_the_guest_page_s_copies_as_thumbnails() {
+    let mut member = parse_thread_page(&page(
+        true,
+        &[1],
+        &[post(200, 1_797_000_000, MEMBER_POST, "")],
+    ));
+    // The same post as a guest sees it: the image's copy, the video as a link.
+    let guest_post = r#"<a href="https://leakimedia.com/attachments/640d5283-jpg.1460851/" target="_blank"><img src="https://cdn01.leakimedia.com/data/attachments/1461/1461936-abc.jpg" class="bbImage " alt="640d5283.jpg" title="640d5283.jpg" loading="lazy" /></a>
+<a href="https://leakimedia.com/attachments/clip-mp4.1460852/" target="_blank">Voir la pièce jointe clip.mp4</a>"#;
+    let guest = parse_thread_page(&page(
+        false,
+        &[1],
+        &[post(200, 1_797_000_000, guest_post, "")],
+    ));
+    add_guest_copies(&mut member, &guest);
+
+    let groups = post_groups(&member, true);
+    let image = &groups[0].requests[0];
+    assert_eq!(image.status, RsRequestStatus::Unprocessed);
+    let thumbnail = image.thumbnail.as_deref().expect("the guest's copy");
+    assert_eq!(
+        thumbnail.url,
+        "https://cdn01.leakimedia.com/data/attachments/1461/1461936-abc.jpg"
+    );
+    assert_eq!(groups[0].group_thumbnail.as_ref(), Some(thumbnail));
+    assert_eq!(groups[0].requests[1].thumbnail, None);
 }
 
 #[test]
