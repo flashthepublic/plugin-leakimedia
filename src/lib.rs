@@ -9,8 +9,8 @@ use serde::Serialize;
 pub mod leakimedia;
 
 use leakimedia::{
-    attachment_request, attachment_url, cookie_header, expand_link, last_page, logged_in,
-    next_page_key, parse_page_key, parse_thread_page, parse_url, post_groups, site_url,
+    add_guest_copies, attachment_request, attachment_url, cookie_header, expand_link, last_page,
+    logged_in, next_page_key, parse_page_key, parse_thread_page, parse_url, post_groups, site_url,
     thread_from_socials, thread_url, USER_AGENT,
 };
 
@@ -209,7 +209,15 @@ pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLoo
         ));
     }
 
-    let groups = post_groups(&parse_thread_page(&html), member);
+    let mut thread_page = parse_thread_page(&html);
+    if member {
+        // A member's page has no forum copy of the images it shows: a guest's has, for
+        // their thumbnails. Without it, they just have none.
+        if let Ok(guest) = get(&thread_url(&thread, page), None) {
+            add_guest_copies(&mut thread_page, &parse_thread_page(&guest));
+        }
+    }
+    let groups = post_groups(&thread_page, member);
     Ok(Json(PaginatedLookupSourceResult {
         result: if groups.is_empty() {
             RsLookupSourceResult::NotFound

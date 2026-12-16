@@ -37,7 +37,8 @@ Threads are public: the lookup works without a credential.
     (`unprocessed`, permanent), with the forum's copy as `thumbnail` when it has one.
     The plugin's `process` reads it, adding the cookie (`finalPrivate`, not permanent):
     the cookie is never stored in a request. A member's page shows attached images by
-    their link (no forum copy, so no thumbnail).
+    their link, with no forum copy: the lookup also reads the page as a guest (one more
+    request) and takes the copies there as thumbnails.
   - an attached video a member's page plays (a `video` element) is its public file on
     the forum's CDN (`/data/video/…`), read directly without cookie or referer
     (`finalPublic`, permanent). Its attachment link isn't used: the forum redirects it
