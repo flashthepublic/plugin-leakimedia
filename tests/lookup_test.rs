@@ -4,7 +4,7 @@ use extism::*;
 use rs_plugin_common_interfaces::{
     lookup::{RsLookupMovie, RsLookupPerson, RsLookupQuery, RsLookupSourceResult, RsLookupWrapper},
     request::{RsRequest, RsRequestPluginRequest},
-    CredentialType, PluginCredential, RsLink, RsLinkType, RsRequestStatus,
+    CredentialType, PluginCredential, RsLink, RsLinkType, RsRequestStatus, RsUserAction,
 };
 use serde::Deserialize;
 
@@ -163,9 +163,13 @@ fn an_attachment_is_read_only_with_the_cookie() {
         permanent: true,
         ..Default::default()
     };
-    let error = process("process", attachment.clone(), None)
-        .expect_err("an attachment without cookie must fail");
-    assert!(error.to_string().contains("login cookie"), "{error}");
+    // Without the cookie, only a member's browser can get it.
+    let asked = process("process", attachment.clone(), None).expect("process failed");
+    assert_eq!(asked.status, RsRequestStatus::RequireUser);
+    let action = asked.require_user.expect("the action");
+    assert_eq!(action.action, RsUserAction::Browser);
+    assert_eq!(action.url, attachment.url);
+    assert_eq!(asked.headers, None);
 
     let read =
         process("process", attachment.clone(), Some(credential("1,abc"))).expect("process failed");

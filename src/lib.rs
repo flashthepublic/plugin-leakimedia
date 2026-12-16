@@ -1,7 +1,7 @@
 use extism_pdk::{http, log, plugin_fn, FnResult, HttpRequest, Json, LogLevel, WithReturnCode};
 use rs_plugin_common_interfaces::{
     lookup::{RsLookupQuery, RsLookupSourceResult, RsLookupWrapper},
-    request::{RsRequest, RsRequestPluginRequest},
+    request::{RsRequest, RsRequestPluginRequest, RsRequestStatus, RsRequireUser, RsUserAction},
     CredentialType, PluginCredential, PluginInformation, PluginType, RsLink,
 };
 use serde::Serialize;
@@ -75,26 +75,32 @@ fn cookie_of(credential: Option<PluginCredential>) -> Option<String> {
         .and_then(|p| cookie_header(&p))
 }
 
-/// An attachment's link becomes its original, read with the login cookie; any other
+/// An attachment's link becomes its original, read with the login cookie. Without the
+/// cookie, only a member's own browser can get it (`RequireUser`, `Browser`). Any other
 /// link is not ours (404).
 #[plugin_fn]
 pub fn process(Json(input): Json<RsRequestPluginRequest>) -> FnResult<Json<RsRequest>> {
-    if attachment_url(&input.request.url).is_none() {
+    let Some(url) = attachment_url(&input.request.url) else {
         return Err(error("Not supported", 404));
-    }
+    };
     let Some(cookie) = cookie_of(input.credential) else {
-        return Err(error(
-            "Leakimedia shows attached files only to members: set the Leakimedia login cookie as the plugin's credential",
-            401,
-        ));
+        return Ok(Json(RsRequest {
+            status: RsRequestStatus::RequireUser,
+            require_user: Some(RsRequireUser {
+                action: RsUserAction::Browser,
+                url,
+            }),
+            ..input.request
+        }));
     };
     attachment_request(&input.request, &cookie)
         .map(Json)
         .ok_or_else(|| error("Not supported", 404))
 }
 
-/// An attachment's link, kept as it is: the server reads it again (`process`) when it
-/// downloads it. Any other link is not ours (404).
+/// An attachment's link, on the current domain, as a link to keep: one pasted by a user
+/// isn't marked permanent (the lookup's are). A virtual library stores it, and `process`
+/// reads it with the cookie each time. Any other link is not ours (404).
 #[plugin_fn]
 pub fn request_permanent(Json(input): Json<RsRequestPluginRequest>) -> FnResult<Json<RsRequest>> {
     let url = attachment_url(&input.request.url).ok_or_else(|| error("Not supported", 404))?;
