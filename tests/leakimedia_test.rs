@@ -4,8 +4,8 @@ mod leakimedia;
 
 use leakimedia::{
     attachment_filename, attachment_request, attachment_url, cookie_header, embed_poster,
-    expand_link, file_kind, last_page, logged_in, next_page_key, parse_page_key, parse_thread_page,
-    parse_url, post_groups, thread_from_socials, thread_url, Media,
+    expand_link, file_kind, file_name, last_page, logged_in, next_page_key, parse_page_key,
+    parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url, Media,
 };
 use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus};
 
@@ -569,6 +569,72 @@ fn a_member_gets_the_original_attachments() {
     );
     assert_eq!(attached.requests[2].kind, Some(RsFileType::Video));
     assert_eq!(attached.requests[3].status, RsRequestStatus::FinalPrivate);
+}
+
+// endregion
+
+// region: a member's page
+
+/// How a member's page shows attachments: an image by its link in the lightbox (no link
+/// around it), a video in a player with its public file.
+const MEMBER_POST: &str = r#"<div class="lbContainer lbContainer--inline" data-lb-id="post-200" data-src="https://leakimedia.com/attachments/640d5283-jpg.1460851/" data-type="image" data-single-image="1">
+  <img src="https://leakimedia.com/attachments/640d5283-jpg.1460851/" data-url="" class="bbImage" data-zoom-target="1" style="" alt="640d5283.jpg" title="640d5283.jpg" width="1079" height="1920" loading="lazy" />
+</div><br />
+<div class="bbMediaWrapper bbMediaWrapper--inline "><div class="bbMediaWrapper-inner">
+  <video controls data-xf-init="video-init" style="">
+    <source src="https://cdn01.leakimedia.com/data/video/1461/1461937-334af80.mp4" />
+    <div class="bbMediaWrapper-fallback">Your browser is not able to display this video.</div>
+  </video>
+</div></div>"#;
+
+#[test]
+fn a_member_gets_the_videos_public_files_and_the_shown_images_originals() {
+    let html = page(true, &[1], &[post(200, 1_797_000_000, MEMBER_POST, "")]);
+    let thread = parse_thread_page(&html);
+    assert_eq!(
+        thread.posts[0].media,
+        [
+            Media::Attachment {
+                url: "https://leakimedia.com/attachments/640d5283-jpg.1460851/".into(),
+                filename: Some("640d5283.jpg".into()),
+                display: None,
+            },
+            Media::File {
+                url: "https://cdn01.leakimedia.com/data/video/1461/1461937-334af80.mp4".into(),
+            },
+        ]
+    );
+
+    let groups = post_groups(&thread, true);
+    let [image, video] = groups[0].requests.as_slice() else {
+        panic!("two requests: {:?}", groups[0].requests);
+    };
+    assert_eq!(image.status, RsRequestStatus::Unprocessed);
+    assert_eq!(image.kind, Some(RsFileType::Photo));
+    assert_eq!(image.thumbnail, None);
+
+    assert_eq!(
+        video.url,
+        "https://cdn01.leakimedia.com/data/video/1461/1461937-334af80.mp4"
+    );
+    assert_eq!(video.status, RsRequestStatus::FinalPublic);
+    assert!(video.permanent);
+    assert_eq!(video.kind, Some(RsFileType::Video));
+    assert_eq!(video.filename.as_deref(), Some("1461937-334af80.mp4"));
+    assert_eq!(video.referer, None);
+    assert_eq!(
+        video.origin_url.as_deref(),
+        Some("https://leakimedia.com/posts/200/")
+    );
+}
+
+#[test]
+fn a_file_is_named_by_its_last_segment() {
+    assert_eq!(
+        file_name("https://cdn.example/data/video/1/2-abc.mp4?x=1").as_deref(),
+        Some("2-abc.mp4")
+    );
+    assert_eq!(file_name("https://cdn.example/"), None);
 }
 
 // endregion
