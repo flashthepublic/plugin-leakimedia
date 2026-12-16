@@ -544,6 +544,32 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
     ThreadPage { title, posts }
 }
 
+/// Gives the attachments of a member's page the forum's public copies a guest's page
+/// shows of them (the same attachment link), as their thumbnails: a member's page shows
+/// attached images by their link only.
+pub fn add_guest_copies(member: &mut ThreadPage, guest: &ThreadPage) {
+    let copies: std::collections::HashMap<&str, &str> = guest
+        .posts
+        .iter()
+        .flat_map(|post| &post.media)
+        .filter_map(|media| match media {
+            Media::Attachment {
+                url,
+                display: Some(display),
+                ..
+            } => Some((url.as_str(), display.as_str())),
+            _ => None,
+        })
+        .collect();
+    for media in member.posts.iter_mut().flat_map(|post| &mut post.media) {
+        if let Media::Attachment { url, display, .. } = media {
+            if display.is_none() {
+                *display = copies.get(url.as_str()).map(|copy| copy.to_string());
+            }
+        }
+    }
+}
+
 /// One group per post holding media, newest first. Each item's `origin_url` is the
 /// post's link: a person followed remembers it as seen.
 ///
@@ -553,8 +579,8 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
 ///   original: its link, which this plugin's `process` reads with the cookie, with the
 ///   forum's copy as thumbnail. Otherwise an image is the forum's public copy, like an
 ///   image of another host, and another file (a video…) is left out: only members can
-///   read it. A member's page shows attached images by their link (no forum copy,
-///   so no thumbnail).
+///   read it. A member's page shows attached images by their link, with no forum
+///   copy: the lookup takes the guest page's copies (`add_guest_copies`).
 /// - An attached video a member's page plays is its public file (`File`), read
 ///   directly: `finalPublic`, permanent. A guest's page only links it.
 /// - Embedded videos and links are left to the request plugin of their host
