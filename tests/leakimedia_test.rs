@@ -473,7 +473,7 @@ fn a_guest_gets_the_forum_copies_of_images_and_no_other_attachment() {
     assert!(!links.group);
     assert_eq!(
         links.group_thumbnail,
-        Some(RsRequest::from_url("https://filehost.example/t/thumb1"))
+        Some(forum_image("https://filehost.example/t/thumb1"))
     );
     let file = &links.requests[0];
     assert_eq!(file.status, RsRequestStatus::Unprocessed);
@@ -656,6 +656,76 @@ fn a_member_s_images_get_the_guest_page_s_copies_as_thumbnails() {
     );
     assert_eq!(groups[0].group_thumbnail.as_ref(), Some(thumbnail));
     assert_eq!(groups[0].requests[1].thumbnail, None);
+}
+
+/// An image read through the server with the forum as referer, as the page shows it.
+fn forum_image(url: &str) -> RsRequest {
+    RsRequest {
+        url: url.into(),
+        status: RsRequestStatus::FinalPrivate,
+        referer: Some("https://leakimedia.com/".into()),
+        ..Default::default()
+    }
+}
+
+/// Links each followed by their preview, an image of another host: one video with its
+/// mirror, then another video, then a photo of the post.
+const PREVIEWED_LINKS_POST: &str = r#"<a href="https://videohost.example/v/first" target="_blank" class="link link--external" rel="nofollow ugc noopener"><b><span style="font-size: 18px">First video</span></b></a><br />
+<a href="https://mirror.example/d/first" target="_blank" class="link link--external" rel="nofollow ugc noopener">First video</a><br />
+<span style="font-size: 18px"><b><div class="bbImageWrapper  js-lbImage" title="first_xt.jpg" data-src="https://img.example/first_xt.jpg" data-type="image" data-single-image="1">
+		<img src="https://img.example/first_xt.jpg" data-url="https://img.example/first_xt.jpg" class="bbImage" data-zoom-target="1" style="" alt="first_xt.jpg" title="first_xt.jpg" width="" height="" loading="lazy" />
+	</div><br /><br />
+<a href="https://videohost.example/v/second" target="_blank" class="link link--external" rel="nofollow ugc noopener">Second video</a></b></span><br />
+<b><span style="font-size: 18px"><div class="bbImageWrapper  js-lbImage" title="second_xt.jpg" data-src="https://img.example/second_xt.jpg" data-type="image" data-single-image="1">
+		<img src="https://img.example/second_xt.jpg" data-url="https://img.example/second_xt.jpg" class="bbImage" data-zoom-target="1" style="" alt="second_xt.jpg" title="second_xt.jpg" width="" height="" loading="lazy" />
+	</div></span></b>
+<img src="https://images.example/photo.jpg" class="bbImage" alt="photo.jpg" loading="lazy" />"#;
+
+#[test]
+fn an_image_under_links_is_their_preview() {
+    let thread = parse_thread_page(&page(
+        false,
+        &[],
+        &[post(200, 1_797_000_000, PREVIEWED_LINKS_POST, "")],
+    ));
+    let link = |url: &str, title: &str, thumbnail: &str| Media::Link {
+        url: url.into(),
+        title: Some(title.into()),
+        thumbnail: Some(thumbnail.into()),
+    };
+    assert_eq!(
+        thread.posts[0].media,
+        [
+            link(
+                "https://videohost.example/v/first",
+                "First video",
+                "https://img.example/first_xt.jpg"
+            ),
+            link(
+                "https://mirror.example/d/first",
+                "First video",
+                "https://img.example/first_xt.jpg"
+            ),
+            link(
+                "https://videohost.example/v/second",
+                "Second video",
+                "https://img.example/second_xt.jpg"
+            ),
+            Media::Image {
+                url: "https://images.example/photo.jpg".into(),
+            },
+        ]
+    );
+
+    // The post's picture is its first link's preview, and each link is named by its text.
+    let groups = post_groups(&thread, false);
+    let first = &groups[0].requests[0];
+    assert_eq!(first.title.as_deref(), Some("First video"));
+    assert_eq!(
+        first.thumbnail.as_deref(),
+        Some(&forum_image("https://img.example/first_xt.jpg"))
+    );
+    assert_eq!(groups[0].requests.len(), 4);
 }
 
 #[test]

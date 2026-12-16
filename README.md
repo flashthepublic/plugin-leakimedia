@@ -50,7 +50,12 @@ Threads are public: the lookup works without a credential.
   host resolves them; without one, the server's fallback reads them (a page goes to
   yt-dlp).
   An embed (an `iframe`) is marked a video (`kind`); a YouTube embed's poster is its
-  `thumbnail`.
+  `thumbnail`. A link is named by its text (unless it is the address itself). Its
+  `thumbnail` is the forum's preview of it, or else the image posted right under it:
+  posters put a video link's preview there. That image is the thumbnail of every link
+  before it without one (a video and its mirrors), not an item of its own; only the first
+  image after them, the next ones are the post's. A link's thumbnail is read like an image
+  of another host (`finalPrivate`, with the forum as referer).
 - Quotes of other posts, the person's profile fields and signatures are left out.
 
 ## Credential (optional)

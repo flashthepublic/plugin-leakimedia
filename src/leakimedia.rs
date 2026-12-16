@@ -245,7 +245,8 @@ pub enum Media {
     /// attachment link can't be used: the forum redirects it to a broken address.
     File { url: String },
     /// A link (a video host, a file host…), resolved by the request plugin of its host,
-    /// if there is one.
+    /// if there is one. Its picture is the forum's preview of it, or the image posted
+    /// right under it (`take_previews`).
     Link {
         url: String,
         title: Option<String>,
@@ -434,6 +435,7 @@ fn body_media(body: ElementRef) -> Vec<Media> {
                             .map(str::to_string),
                     }),
                 // A link around an image is the image host's page: the image is taken.
+                // Its text names it, unless it is the address itself.
                 "a" if has_class(&element, "link--external")
                     && element.select(&image).next().is_none() =>
                 {
@@ -442,7 +444,8 @@ fn body_media(body: ElementRef) -> Vec<Media> {
                         .filter(|url| is_http(url))
                         .map(|url| Media::Link {
                             url: url.to_string(),
-                            title: None,
+                            title: non_empty(Some(&element.text().collect::<String>()))
+                                .filter(|text| !is_http(text)),
                             thumbnail: None,
                         })
                 }
@@ -503,7 +506,38 @@ fn post_media(article: ElementRef) -> Vec<Media> {
             media.push(found);
         }
     }
-    media
+    take_previews(media)
+}
+
+/// Posters put a link's preview right under it: an image of another host that follows
+/// links without a picture is their thumbnail, not an item of its own. Only the first
+/// image after them: the next ones are the post's.
+fn take_previews(media: Vec<Media>) -> Vec<Media> {
+    let mut kept: Vec<Media> = Vec::with_capacity(media.len());
+    // The links without a picture since the last other item, by their place in `kept`.
+    let mut waiting: Vec<usize> = vec![];
+    for item in media {
+        match item {
+            Media::Link {
+                thumbnail: None, ..
+            } => {
+                waiting.push(kept.len());
+                kept.push(item);
+            }
+            Media::Image { url } if !waiting.is_empty() => {
+                for index in waiting.drain(..) {
+                    if let Media::Link { thumbnail, .. } = &mut kept[index] {
+                        *thumbnail = Some(url.clone());
+                    }
+                }
+            }
+            item => {
+                waiting.clear();
+                kept.push(item);
+            }
+        }
+    }
+    kept
 }
 
 /// A thread page's posts, newest first, with what they hold (quotes left out).
@@ -585,7 +619,8 @@ pub fn add_guest_copies(member: &mut ThreadPage, guest: &ThreadPage) {
 ///   directly: `finalPublic`, permanent. A guest's page only links it.
 /// - Embedded videos and links are left to the request plugin of their host
 ///   (`Unprocessed`), a video marked as one, with its poster when its host is known
-///   (`embed_poster`).
+///   (`embed_poster`). A link's picture (its preview) is read like an image of another
+///   host.
 pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
     page.posts
         .iter()
@@ -655,9 +690,7 @@ pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
                         url: url.clone(),
                         status: RsRequestStatus::Unprocessed,
                         title: title.clone().or_else(|| page.title.clone()),
-                        thumbnail: thumbnail
-                            .as_deref()
-                            .map(|url| Box::new(RsRequest::from_url(url))),
+                        thumbnail: thumbnail.as_deref().map(site_image),
                         ..base.clone()
                     }),
                 })
