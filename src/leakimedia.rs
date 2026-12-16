@@ -164,6 +164,16 @@ pub fn attachment_filename(url: &str) -> Option<String> {
     })
 }
 
+/// The last segment of a file's link, its query left out.
+pub fn file_name(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    parsed
+        .path_segments()?
+        .next_back()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
 /// The kind of a file, from its name's extension.
 pub fn file_kind(filename: &str) -> Option<RsFileType> {
     let (_, extension) = filename.rsplit_once('.')?;
@@ -230,6 +240,10 @@ pub enum Media {
     /// A video embedded in the post (an `iframe` of a video host), resolved by the
     /// request plugin of its host, if there is one.
     Video { url: String },
+    /// A file the forum serves publicly, played in the post (an attached video, in a
+    /// `video` element of a member's page): downloaded directly, no cookie needed. Its
+    /// attachment link can't be used: the forum redirects it to a broken address.
+    File { url: String },
     /// A link (a video host, a file host…), resolved by the request plugin of its host,
     /// if there is one.
     Link {
@@ -245,6 +259,7 @@ impl Media {
             Media::Image { url }
             | Media::Attachment { url, .. }
             | Media::Video { url }
+            | Media::File { url }
             | Media::Link { url, .. } => url,
         }
     }
@@ -335,6 +350,7 @@ fn body_media(body: ElementRef) -> Vec<Media> {
     let unfurl_image = selector("img.bbCodeBlockUnfurl-image");
     let image = selector("img");
     let shown = selector("img.bbImage");
+    let source = selector("source");
     body.descendants()
         .filter_map(ElementRef::wrap)
         .filter(|element| !in_quote(element))
@@ -359,6 +375,22 @@ fn body_media(body: ElementRef) -> Vec<Media> {
                         display,
                     })
                 }
+                // An attached image a member's page shows by its attachment link (no
+                // link around it, no public copy).
+                "img"
+                    if has_class(&element, "bbImage")
+                        && attachment_around(&element).is_none()
+                        && value.attr("src").and_then(attachment_url).is_some() =>
+                {
+                    let url = value.attr("src").and_then(attachment_url)?;
+                    Some(Media::Attachment {
+                        filename: non_empty(value.attr("title"))
+                            .or_else(|| non_empty(value.attr("alt")))
+                            .or_else(|| attachment_filename(&url)),
+                        url,
+                        display: None,
+                    })
+                }
                 "img"
                     if has_class(&element, "bbImage") && attachment_around(&element).is_none() =>
                 {
@@ -370,6 +402,14 @@ fn body_media(body: ElementRef) -> Vec<Media> {
                             url: url.to_string(),
                         })
                 }
+                // An attached video a member's page plays: its public file.
+                "video" => value
+                    .attr("src")
+                    .or_else(|| element.select(&source).find_map(|s| s.value().attr("src")))
+                    .filter(|url| is_http(url))
+                    .map(|url| Media::File {
+                        url: url.to_string(),
+                    }),
                 "iframe" => value
                     .attr("src")
                     .filter(|url| is_http(url))
@@ -513,7 +553,10 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
 ///   original: its link, which this plugin's `process` reads with the cookie, with the
 ///   forum's copy as thumbnail. Otherwise an image is the forum's public copy, like an
 ///   image of another host, and another file (a video…) is left out: only members can
-///   read it.
+///   read it. A member's page shows attached images by their link (no forum copy,
+///   so no thumbnail).
+/// - An attached video a member's page plays is its public file (`File`), read
+///   directly: `finalPublic`, permanent. A guest's page only links it.
 /// - Embedded videos and links are left to the request plugin of their host
 ///   (`NeedParsing`), a video marked as one, with its poster when its host is known
 ///   (`embed_poster`).
@@ -556,6 +599,21 @@ pub fn post_groups(page: &ThreadPage, member: bool) -> Vec<RsGroupDownload> {
                         ..base.clone()
                     }),
                     Media::Attachment { display, .. } => display.as_deref().map(image),
+                    Media::File { url } => {
+                        let filename = file_name(url);
+                        Some(RsRequest {
+                            url: url.clone(),
+                            status: RsRequestStatus::FinalPublic,
+                            permanent: true,
+                            kind: filename
+                                .as_deref()
+                                .and_then(file_kind)
+                                .or(Some(RsFileType::Video)),
+                            filename,
+                            referer: None,
+                            ..base.clone()
+                        })
+                    }
                     Media::Video { url } => Some(RsRequest {
                         url: url.clone(),
                         status: RsRequestStatus::NeedParsing,
